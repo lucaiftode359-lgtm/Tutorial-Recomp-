@@ -28,7 +28,13 @@ debug = false
 strip = true
 incremental = false
 
+[profile.dev.package.tutorial-recomp]
+opt-level = 1
+codegen-units = 1
+debug = 0
+
 [profile.release.package.tutorial-recomp]
-opt-level = 0
-codegen-units = 256
-debug = false
+opt-level = 1
+codegen-units = 1
+debug = 0
+lto = "off"
