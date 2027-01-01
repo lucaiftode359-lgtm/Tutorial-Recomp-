@@ -37,4 +37,3 @@ debug = 0
 opt-level = 1
 codegen-units = 1
 debug = 0
-lto = "off"
