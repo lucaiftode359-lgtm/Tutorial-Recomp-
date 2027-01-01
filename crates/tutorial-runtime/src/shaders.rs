@@ -16,12 +16,9 @@ struct VsOut {
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
-    let p = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
-    );
-    let xy = p[i];
+    let x = f32((i & 1u) << 2u) - 1.0;
+    let y = f32((i & 2u) << 1u) - 1.0;
+    let xy = vec2<f32>(x, y);
     var out: VsOut;
     out.pos = vec4<f32>(xy, 0.0, 1.0);
     out.uv = vec2<f32>(xy.x * 0.5 + 0.5, 0.5 - xy.y * 0.5);
@@ -190,9 +187,13 @@ fn compile_pass(name: &str, src: &str) -> Result<ShaderPass> {
         .map(|ep| ep.name.clone())
         .with_context(|| format!("pass '{name}' has no fragment entry point"))?;
 
-    let wgsl = naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty())
-        .map_err(|e| anyhow!("{e:?}"))
-        .with_context(|| format!("WGSL emit for pass '{name}'"))?;
+    let wgsl = naga::back::wgsl::write_string(
+        &module,
+        &info,
+        naga::back::wgsl::WriterFlags::empty(),
+    )
+    .map_err(|e| anyhow!("{e:?}"))
+    .with_context(|| format!("WGSL emit for pass '{name}'"))?;
 
     Ok(ShaderPass {
         name: name.to_string(),
@@ -358,7 +359,6 @@ impl PostChain {
             } else {
                 &self.intermediates[i]
             };
-
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(name.as_str()),
                 layout: &self.layout,
@@ -373,7 +373,6 @@ impl PostChain {
                     },
                 ],
             });
-
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(name.as_str()),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -392,7 +391,6 @@ impl PostChain {
             pass.set_bind_group(0, &bind, &[]);
             pass.draw(0..3, 0..1);
             drop(pass);
-
             src = dst;
         }
     }
