@@ -18,6 +18,9 @@ use crate::emit::ImageMeta;
 /// Load address for position-independent images; matches the runtime's `GUEST_BASE`.
 pub const PIE_LOAD_BIAS: u64 = 0x0040_0000;
 const SHT_RELR: u32 = 19;
+const ET_SCE_EXEC: u16 = 0xFE00;
+const ET_SCE_RELEXEC: u16 = 0xFE08;
+
 /// Weak toolchain hooks that must stay null so startup code skips them.
 const NULL_WEAK: [&str; 3] = [
     "__gmon_start__",
@@ -82,8 +85,8 @@ pub fn load(file: &[u8]) -> Result<Image> {
         bail!("only little-endian ELF64 x86-64 images are supported");
     }
     let load_bias = match elf.header.e_type {
-        ET_DYN => PIE_LOAD_BIAS,
-        ET_EXEC => 0,
+        ET_DYN | ET_SCE_RELEXEC => PIE_LOAD_BIAS,
+        ET_EXEC | ET_SCE_EXEC => 0,
         other => bail!("ELF type {other} is not an executable or shared object"),
     };
 
