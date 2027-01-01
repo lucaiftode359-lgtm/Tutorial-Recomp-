@@ -15,13 +15,11 @@ use goblin::elf::Elf;
 
 use crate::emit::ImageMeta;
 
-/// Load address for position-independent images; matches the runtime's `GUEST_BASE`.
 pub const PIE_LOAD_BIAS: u64 = 0x0040_0000;
 const SHT_RELR: u32 = 19;
 const ET_SCE_EXEC: u16 = 0xFE00;
 const ET_SCE_RELEXEC: u16 = 0xFE08;
 
-/// Weak toolchain hooks that must stay null so startup code skips them.
 const NULL_WEAK: [&str; 3] = [
     "__gmon_start__",
     "_ITM_deregisterTMCloneTable",
@@ -29,7 +27,6 @@ const NULL_WEAK: [&str; 3] = [
 ];
 
 pub struct Image {
-    /// Executable PT_LOAD file contents: (link-time address, bytes).
     pub exec: Vec<(u64, Vec<u8>)>,
     pub code: Vec<(u64, u64)>,
     pub data: Vec<(u64, Vec<u8>)>,
@@ -39,7 +36,6 @@ pub struct Image {
 }
 
 impl Image {
-    /// Bytes from `addr` to the end of its executable segment.
     pub fn bytes_at(&self, addr: u64) -> Option<&[u8]> {
         self.exec.iter().find_map(|(base, bytes)| {
             let offset = usize::try_from(addr.checked_sub(*base)?).ok()?;
@@ -56,7 +52,6 @@ fn file_range(file: &[u8], offset: u64, size: u64) -> Result<&[u8]> {
     file.get(start..end).context("ELF range lies outside the file")
 }
 
-/// Expands a compact DT_RELR table into the addresses it relocates.
 fn relr_offsets(table: &[u8]) -> Vec<u64> {
     let mut out = Vec::new();
     let mut base = 0u64;
@@ -108,7 +103,7 @@ pub fn load(file: &[u8]) -> Result<Image> {
             PT_TLS => {
                 tls_image = file_range(file, ph.p_offset, ph.p_filesz)?.to_vec();
                 tls_mem_size = ph.p_memsz;
-                tls_align = ph.p_align;
+                tls_align = ph.p_align.max(1);
             }
             _ => {}
         }
@@ -122,14 +117,12 @@ pub fn load(file: &[u8]) -> Result<Image> {
             .any(|(base, bytes)| addr >= *base && addr - base < bytes.len() as u64)
     };
 
-    // Prefer section headers to separate code from data; stripped images fall back to segments.
     let mut code = Vec::new();
     let mut data = Vec::new();
     let mut relative = Vec::new();
     for sh in &elf.section_headers {
         if sh.sh_type == SHT_RELR {
             for offset in relr_offsets(file_range(file, sh.sh_offset, sh.sh_size)?) {
-                // RELR stores the addend in the relocated slot itself.
                 let slot = loads.iter().find_map(|(base, _, bytes)| {
                     let at = usize::try_from(offset.checked_sub(*base)?).ok()?;
                     let raw = bytes.get(at..at.checked_add(8)?)?;
