@@ -1,9 +1,9 @@
 {
-  "input_path": "path/to/your/test.elf",
+  "input_path": "\\\\?\\C:\\Users\\lucai\\Documents\\Minecraft Playstation 4 Edition\\MERGED\\CRYPTED\\eboot_test.elf",
   "input_kind": "raw_elf",
   "extracted_elf": null,
-  "entry_point": 0,
-  "graphics_backend": "auto",
+  "entry_point": 14379856,
+  "graphics_backend": "dx11",
   "build_target": "pc",
   "video": {
     "render_distance": 12,
