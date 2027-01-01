@@ -26,8 +26,9 @@ zip = "2"
 [profile.release]
 debug = false
 strip = true
+incremental = false
 
 [profile.release.package.tutorial-recomp]
 opt-level = 0
-codegen-units = 1
+codegen-units = 256
 debug = false
