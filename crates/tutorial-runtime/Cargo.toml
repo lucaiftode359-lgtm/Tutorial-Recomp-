@@ -9,6 +9,10 @@ description.workspace = true
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[bin]]
+name = "tutorial-runtime"
+path = "src/main.rs"
+
 [dependencies]
 anyhow.workspace = true
 zip.workspace = true
