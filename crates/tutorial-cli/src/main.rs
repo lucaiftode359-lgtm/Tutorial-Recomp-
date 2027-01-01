@@ -110,7 +110,12 @@ fn write_generated(dir: &Path, files: &[(String, String)]) -> Result<()> {
 }
 
 /// Updates lifter-owned fields and keeps the user's video, mod and pack settings.
-fn save_config(input: PathBuf, entry: u64, backend: GraphicsBackend, target: BuildTarget) -> Result<()> {
+fn save_config(
+    input: PathBuf,
+    entry: u64,
+    backend: GraphicsBackend,
+    target: BuildTarget,
+) -> Result<()> {
     let path = Path::new(CONFIG_FILE);
     let config = if path.exists() {
         let mut config = RecompConfig::load(path)?;
@@ -148,6 +153,21 @@ fn default_out_dir() -> PathBuf {
     } else {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../tutorial-recomp/src/generated")
     }
+}
+
+fn write_blob_bundle(out_dir: &Path, output: &emit::Output, meta: &image::Meta) -> Result<()> {
+    let bundle_dir = out_dir.join("bundle");
+    fs::create_dir_all(&bundle_dir)?;
+    let mut index = Vec::with_capacity(output.stats.blocks * 24);
+    for block in &output.blocks {
+        index.extend_from_slice(&block.start.to_le_bytes());
+        index.extend_from_slice(&block.end.to_le_bytes());
+        index.extend_from_slice(&block.offset.to_le_bytes());
+    }
+    fs::write(bundle_dir.join("blocks.idx"), &index)?;
+    fs::write(bundle_dir.join("blocks.bin"), &output.bytecode)?;
+    fs::write(bundle_dir.join("tls.bin"), &meta.tls_image)?;
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -204,6 +224,7 @@ fn main() -> Result<()> {
     let output = emit::generate(&program, &image.meta);
     let out_dir = args.out.unwrap_or_else(default_out_dir);
     write_generated(&out_dir, &output.files)?;
+    write_blob_bundle(&out_dir, &output, &image.meta)?;
     let entry = image.meta.load_bias.wrapping_add(image.meta.entry);
     save_config(input, entry, backend, target)?;
 
