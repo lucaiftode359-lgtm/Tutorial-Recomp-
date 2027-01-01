@@ -1,0 +1,29 @@
+[package]
+name = "tutorial-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+anyhow.workspace = true
+zip.workspace = true
+pollster = "0.3"
+raw-window-handle = "0.6"
+wgpu = "0.20"
+naga = { version = "0.20", features = ["wgsl-in", "glsl-in", "wgsl-out"] }
+egui = "0.28"
+egui-wgpu = "0.28"
+egui-winit = "0.28"
+winit = "0.29"
+tutorial-core = { path = "../tutorial-core" }
+tutorial-recomp = { path = "../tutorial-recomp" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.29", features = ["android-native-activity"] }
+jni = "0.21"
+ndk-sys = "0.6"

@@ -1,0 +1,13 @@
+[package]
+name = "tutorial-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+goblin.workspace = true
+iced-x86.workspace = true
+tutorial-core = { path = "../tutorial-core" }

@@ -1,0 +1,28 @@
+{
+  "input_path": "path/to/your/test.elf",
+  "input_kind": "raw_elf",
+  "extracted_elf": null,
+  "entry_point": 0,
+  "graphics_backend": "auto",
+  "build_target": "pc",
+  "video": {
+    "render_distance": 12,
+    "simulation_distance": 8,
+    "fov": 70,
+    "dynamic_fov": false,
+    "gui_scale": 0,
+    "max_framerate": 0,
+    "vsync": false,
+    "resolution_scale": 1.0,
+    "smooth_lighting": "minimum",
+    "clouds": "fancy",
+    "particles": "all",
+    "entity_shadows": true,
+    "mipmap_levels": 4,
+    "chunk_builder_threads": 4
+  },
+  "aob_bindings": [],
+  "mods": [],
+  "resource_packs": [],
+  "shader_pack": null
+}

@@ -1,0 +1,11 @@
+[package]
+name = "tutorial-recomp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tutorial-core = { path = "../tutorial-core" }
