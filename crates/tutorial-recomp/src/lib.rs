@@ -1,7 +1,4 @@
 //! Execution engine for lifted x86-64 code.
-//!
-//! `tutorial-cli` writes one Rust function per basic block into `src/generated/`. This crate
-//! provides the instruction semantics those functions call and the dispatch loop around them.
 #![forbid(unsafe_code)]
 
 pub mod generated;
@@ -12,14 +9,12 @@ use anyhow::{bail, Context, Result};
 use tutorial_core::shims::ShimRegistry;
 use tutorial_core::{CpuContext, Perms, VirtualMemory};
 
-/// GOT slots of imported functions receive `HOST_TRAP_BASE + index * HOST_TRAP_STRIDE`.
 pub const HOST_TRAP_BASE: u64 = 0x0000_7FFF_F000_0000;
 pub const HOST_TRAP_STRIDE: u64 = 16;
 pub use tutorial_core::shims::{HALT_ADDR, IMPORT_NID_BASE, SYSCALL_NID};
-/// Upper bound on basic blocks per `step`, so the host frame loop stays responsive.
 pub const BLOCK_BUDGET: u32 = 200_000;
-/// Base of the initial thread's TLS mapping, created when `fs_base` is still zero.
 pub const TLS_MAP_BASE: u64 = 0x0000_7FFF_E000_0000;
+const TLS_CANARY: u64 = 0x5AFE_C0DE_0BAD_F000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepOutcome {
@@ -27,7 +22,6 @@ pub enum StepOutcome {
     Halted,
 }
 
-/// How a lifted block handed control back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
     Next,
@@ -35,23 +29,18 @@ pub enum Exit {
     Syscall,
 }
 
-/// An undefined dynamic symbol and the guest slot (virtual address) that refers to it.
 #[derive(Debug, Clone, Copy)]
 pub struct Import {
     pub slot: u64,
     pub name: &'static str,
-    /// Data imports (`stdout`, `environ`, ...) need host-provided storage, not a trap address.
     pub is_object: bool,
 }
 
-/// Name of the import behind a shim NID, for use by name-based resolvers.
 pub fn import_name(nid: u32) -> Option<&'static str> {
-    let index = nid.checked_sub(IMPORT_NID_BASE)? as usize;
+    let index = usize::try_from(nid.checked_sub(IMPORT_NID_BASE)?).ok()?;
     generated::IMPORTS.get(index).map(|import| import.name)
 }
 
-/// Applies relative relocations, binds function imports and sets up the initial thread's TLS
-/// (which also sets `fs_base`). Call once, before the first instruction runs.
 pub fn link_image(cpu: &mut CpuContext, mem: &mut VirtualMemory) -> Result<()> {
     let bias = generated::LOAD_BIAS;
     for &(offset, addend) in generated::RELATIVE_RELOCS {
@@ -63,7 +52,12 @@ pub fn link_image(cpu: &mut CpuContext, mem: &mut VirtualMemory) -> Result<()> {
         if import.is_object {
             continue;
         }
-        let trap = HOST_TRAP_BASE + index as u64 * HOST_TRAP_STRIDE;
+        let stride_offset = (index as u64)
+            .checked_mul(HOST_TRAP_STRIDE)
+            .context("import trap offset overflow")?;
+        let trap = HOST_TRAP_BASE
+            .checked_add(stride_offset)
+            .context("import trap address overflow")?;
         mem.poke(bias.wrapping_add(import.slot), &trap.to_le_bytes())
             .with_context(|| format!("binding import '{}'", import.name))?;
     }
@@ -73,19 +67,25 @@ pub fn link_image(cpu: &mut CpuContext, mem: &mut VirtualMemory) -> Result<()> {
     Ok(())
 }
 
-/// x86-64 TLS (variant II): the static block sits directly below the thread pointer.
 fn setup_tls(cpu: &mut CpuContext, mem: &mut VirtualMemory) -> Result<()> {
     let align = generated::TLS_ALIGN.max(16);
-    let block = generated::TLS_MEM_SIZE.next_multiple_of(align);
+    let block = generated::TLS_MEM_SIZE
+        .max(generated::TLS_IMAGE.len() as u64)
+        .next_multiple_of(align);
     let below = block.next_multiple_of(0x1000);
     let size = below + 0x1000;
     if !mem.regions().iter().any(|r| r.base == TLS_MAP_BASE) {
-        mem.map("tls", TLS_MAP_BASE, size as usize, Perms::RW)?;
+        mem.map("tls", TLS_MAP_BASE, usize::try_from(size)?, Perms::RW)?;
     }
     let thread_pointer = TLS_MAP_BASE + below;
-    mem.write(thread_pointer - block, generated::TLS_IMAGE)?;
+    let tls_start = thread_pointer
+        .checked_sub(block)
+        .context("TLS block underflow")?;
+    if !generated::TLS_IMAGE.is_empty() {
+        mem.write(tls_start, generated::TLS_IMAGE)?;
+    }
     mem.write_u64(thread_pointer, thread_pointer)?;
-    mem.write_u64(thread_pointer + 0x28, 0x5AFE_C0DE_0BAD_F000)?;
+    mem.write_u64(thread_pointer + 0x28, TLS_CANARY)?;
     cpu.fs_base = thread_pointer;
     Ok(())
 }
@@ -96,9 +96,6 @@ fn import_index(rip: u64) -> Option<usize> {
     (offset % HOST_TRAP_STRIDE == 0 && index < generated::IMPORTS.len()).then_some(index)
 }
 
-/// Runs lifted guest code until it halts or `BLOCK_BUDGET` blocks have executed.
-///
-/// Before the lifter has run this does nothing and returns `Continue`.
 pub fn step(
     cpu: &mut CpuContext,
     mem: &mut VirtualMemory,
@@ -110,7 +107,6 @@ pub fn step(
     let bias = generated::LOAD_BIAS;
     if cpu.fs_base == 0 && cpu.rip == bias.wrapping_add(generated::ENTRY) {
         link_image(cpu, mem)?;
-        // Returning from the entry function reaches HALT_ADDR and ends the guest.
         ops::push(cpu, mem, HALT_ADDR)?;
     }
 
@@ -121,8 +117,6 @@ pub fn step(
         }
         if let Some(index) = import_index(rip) {
             shims.dispatch(IMPORT_NID_BASE + index as u32, cpu, mem)?;
-            // A shim that leaves `rip` alone returns to its caller. One that changes it has
-            // transferred control itself (guest callback, thread start, exit).
             if cpu.rip == rip {
                 cpu.rip = ops::pop(cpu, mem)?;
             }
