@@ -22,3 +22,12 @@ goblin = "0.8"
 iced-x86 = "1.21"
 wasmi = "0.40"
 zip = "2"
+
+[profile.release]
+debug = false
+strip = true
+
+[profile.release.package.tutorial-recomp]
+opt-level = 0
+codegen-units = 1
+debug = false
