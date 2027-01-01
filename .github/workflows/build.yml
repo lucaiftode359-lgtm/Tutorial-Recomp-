@@ -24,14 +24,14 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Build CLI and Runtime (Release)
-        run: cargo build --release --workspace
+      - name: Build Runtime Only (Release)
+        run: cargo build --release -p tutorial-runtime
 
       - name: Prepare PC release folder
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/Tutorial-Recomp-Windows
-          Copy-Item target/release/*.exe dist/Tutorial-Recomp-Windows/
+          Copy-Item target/release/tutorial-runtime.exe dist/Tutorial-Recomp-Windows/
           if (Test-Path start.bat) { Copy-Item start.bat dist/Tutorial-Recomp-Windows/ }
           if (Test-Path recomp_config.json) { Copy-Item recomp_config.json dist/Tutorial-Recomp-Windows/ }
           Get-ChildItem dist/Tutorial-Recomp-Windows/
