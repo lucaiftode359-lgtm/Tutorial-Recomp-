@@ -1,3 +1,4 @@
+// Placeholder, overwritten by tutorial-cli. Lets `--features lifted` build before lifting.
 use crate::{Exit, Import};
 use anyhow::Result;
 use tutorial_core::{CpuContext, VirtualMemory};
@@ -26,15 +27,7 @@ pub fn dispatch(
     cpu: &mut CpuContext,
     mem: &mut VirtualMemory,
 ) -> Result<Option<Exit>> {
-    let idx = BLOCKS.binary_search_by(|r| {
-        if vaddr < r.start {
-            std::cmp::Ordering::Greater
-        } else if vaddr >= r.end {
-            std::cmp::Ordering::Less
-        } else {
-            std::cmp::Ordering::Equal
-        }
-    });
+    let idx = BLOCKS.binary_search_by_key(&vaddr, |r| r.start);
     match idx {
         Ok(i) => (BLOCKS[i].func)(vaddr, cpu, mem),
         Err(_) => Ok(None),
