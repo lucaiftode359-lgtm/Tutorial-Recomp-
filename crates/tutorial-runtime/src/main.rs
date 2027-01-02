@@ -1,21 +1,12 @@
 use std::path::PathBuf;
-use std::process::ExitCode;
+use anyhow::Result;
 
-fn main() -> ExitCode {
-    let config_path = std::env::args_os()
+fn main() -> Result<()> {
+    tutorial_core::logging::init();
+    let config_path = std::env::args()
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("recomp_config.json"));
 
-    eprintln!("[runtime] config: {}", config_path.display());
-    match tutorial_runtime::run_desktop(&config_path) {
-        Ok(()) => {
-            eprintln!("[runtime] exited cleanly");
-            ExitCode::SUCCESS
-        }
-        Err(err) => {
-            eprintln!("[runtime] error: {err:#}");
-            ExitCode::FAILURE
-        }
-    }
+    tutorial_runtime::run_desktop(&config_path)
 }
