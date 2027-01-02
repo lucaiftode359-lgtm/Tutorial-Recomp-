@@ -112,3 +112,31 @@ impl HleModule for LogShim {
         }
     }
 }
+
+/// Last-resort module: logs each unimplemented import once, then fails the call explicitly.
+/// Register it after every real module, so it only sees symbols that nobody provides.
+#[derive(Default)]
+pub struct UnimplementedLog {
+    reported: std::collections::HashSet<String>,
+}
+
+impl HleModule for UnimplementedLog {
+    fn module_name(&self) -> &'static str {
+        "unimplemented"
+    }
+
+    fn call_import(
+        &mut self,
+        name: &str,
+        cpu: &mut CpuContext,
+        _mem: &mut VirtualMemory,
+    ) -> Result<bool> {
+        if self.reported.insert(name.to_owned()) {
+            eprintln!(
+                "[shim] unimplemented import '{name}' called at rip 0x{:016X}",
+                cpu.rip
+            );
+        }
+        bail!("import '{name}' is not implemented yet")
+    }
+}
