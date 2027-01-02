@@ -6,4 +6,5 @@ android/app/src/main/jniLibs/
 android/local.properties
 dist/
 # lifter output (derived from the input binary)
-crates/tutorial-recomp/src/generated/
+crates/tutorial-recomp/src/generated/*
+!crates/tutorial-recomp/src/generated/mod.rs
