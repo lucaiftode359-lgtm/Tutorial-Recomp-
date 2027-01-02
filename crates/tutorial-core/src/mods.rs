@@ -52,7 +52,7 @@ impl WasmMod {
         let result = self.call_export(export);
         std::mem::swap(&mut self.store.data_mut().mem, mem);
         for line in self.store.data_mut().log.drain(..) {
-            eprintln!("[mod {}] {line}", self.name);
+            log::info!("[mod {}] {line}", self.name);
         }
         result
     }
