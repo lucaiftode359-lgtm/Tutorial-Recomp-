@@ -1,6 +1,10 @@
 //! Execution engine for lifted x86-64 code.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "lifted")]
+pub mod generated;
+#[cfg(not(feature = "lifted"))]
+#[path = "stub.rs"]
 pub mod generated;
 pub mod ops;
 pub mod simd;
