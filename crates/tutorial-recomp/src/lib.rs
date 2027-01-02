@@ -23,6 +23,8 @@ const TLS_CANARY: u64 = 0x5AFE_C0DE_0BAD_F000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepOutcome {
     Continue,
+    /// The guest called `tutorial_present`; the host should show the frame before resuming.
+    Presented,
     Halted,
 }
 
@@ -120,9 +122,13 @@ pub fn step(
             return Ok(StepOutcome::Halted);
         }
         if let Some(index) = import_index(rip) {
-            shims.dispatch(IMPORT_NID_BASE + index as u32, cpu, mem)?;
+            let nid = IMPORT_NID_BASE + index as u32;
+            shims.dispatch(nid, cpu, mem)?;
             if cpu.rip == rip {
                 cpu.rip = ops::pop(cpu, mem)?;
+            }
+            if import_name(nid) == Some("tutorial_present") {
+                return Ok(StepOutcome::Presented);
             }
             continue;
         }
