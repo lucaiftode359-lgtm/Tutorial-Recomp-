@@ -40,6 +40,7 @@ pub struct Blit {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     current: Option<Current>,
+    frame_format: wgpu::TextureFormat,
 }
 
 impl Blit {
@@ -110,6 +111,12 @@ impl Blit {
             layout,
             sampler,
             current: None,
+            // Match the target so guest colors are not gamma encoded twice.
+            frame_format: if target.is_srgb() {
+                wgpu::TextureFormat::Rgba8UnormSrgb
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            },
         }
     }
 
@@ -137,7 +144,7 @@ impl Blit {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
+                format: self.frame_format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
