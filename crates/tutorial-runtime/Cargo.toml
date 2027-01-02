@@ -9,8 +9,12 @@ description.workspace = true
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+lifted = ["tutorial-recomp/lifted"]
+
 [dependencies]
 anyhow.workspace = true
+log.workspace = true
 zip.workspace = true
 pollster = "0.3"
 raw-window-handle = "0.6"
