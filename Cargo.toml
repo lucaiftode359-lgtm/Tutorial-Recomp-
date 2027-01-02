@@ -16,6 +16,7 @@ description = "Educational ELF/PKG static recompilation toolkit and cross-platfo
 
 [workspace.dependencies]
 anyhow = "1.0"
+log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 goblin = "0.8"
