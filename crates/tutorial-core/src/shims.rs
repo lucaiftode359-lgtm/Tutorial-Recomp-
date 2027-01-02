@@ -84,7 +84,11 @@ impl ShimRegistry {
         }
         match import {
             Some(name) => bail!("unresolved import '{name}' called at rip 0x{:016X}", cpu.rip),
-            None => bail!("unhandled system call 0x{nid:08X} at rip 0x{:016X}", cpu.rip),
+            None => bail!(
+                "unhandled system call 0x{nid:08X} (rax = {}) at rip 0x{:016X}",
+                cpu.gpr[0],
+                cpu.rip
+            ),
         }
     }
 }
