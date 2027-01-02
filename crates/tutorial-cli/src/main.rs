@@ -134,4 +134,77 @@ fn save_config(
             entry_point: entry,
             graphics_backend: backend,
             build_target: target,
-            video: VideoSettings:
+            video: VideoSettings::default(),
+            aob_bindings: Vec::new(),
+            mods: Vec::new(),
+            resource_packs: Vec::new(),
+            shader_pack: None,
+        }
+    };
+    config.save(path)
+}
+
+fn main() -> Result<()> {
+    let Some(args) = parse_args(std::env::args_os().skip(1))? else {
+        println!("{USAGE}");
+        return Ok(());
+    };
+    let input = match args.input {
+        Some(path) => path,
+        None => PathBuf::from(prompt_line("Path to the input ELF: ")?),
+    };
+    let backend = match args.backend {
+        Some(backend) => backend,
+        None => prompt_choice(
+            "Graphics API:",
+            &[
+                ("Vulkan", GraphicsBackend::Vulkan),
+                ("DirectX 12", GraphicsBackend::Dx12),
+                ("DirectX 11", GraphicsBackend::Dx11),
+                ("OpenGL", GraphicsBackend::OpenGl),
+            ],
+        )?,
+    };
+    let target = match args.target {
+        Some(target) => target,
+        None => prompt_choice(
+            "Build target:",
+            &[("PC", BuildTarget::Pc), ("Android", BuildTarget::Android)],
+        )?,
+    };
+    let out = args
+        .out
+        .unwrap_or_else(|| PathBuf::from("crates/tutorial-recomp/src/generated"));
+
+    let bytes = fs::read(&input).with_context(|| format!("cannot read {}", input.display()))?;
+    let image = image::load(&bytes)?;
+    for warning in &image.warnings {
+        eprintln!("warning: {warning}");
+    }
+
+    let mut program = analyze::discover(
+        &analyze::Input {
+            code: &image.code,
+            data: &image.data,
+            seeds: &image.seeds,
+        },
+        |ip| image.bytes_at(ip).and_then(|b| decode::decode(b, ip)),
+    );
+    if args.every_instruction {
+        let all: Vec<u64> = program.insns.keys().copied().collect();
+        program.leaders.extend(all);
+    }
+
+    let output = emit::generate(&program, &image.meta);
+    write_generated(&out, &output.files)?;
+    println!(
+        "lifted {} blocks, {} instructions",
+        output.stats.blocks, output.stats.instructions
+    );
+    for (mnemonic, count) in &output.stats.unsupported {
+        println!("unsupported: {mnemonic} ({count} sites)");
+    }
+
+    let entry = image.meta.load_bias.wrapping_add(image.meta.entry);
+    save_config(input, entry, backend, target)
+}
