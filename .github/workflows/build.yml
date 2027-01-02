@@ -31,16 +31,29 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Build lifter and runtime (stub, no lifted code)
-        run: cargo build --release --target x86_64-pc-windows-gnu -p tutorial-cli -p tutorial-runtime
+      - name: Build the sample guest
+        run: sh examples/guest/build.sh "$PWD/guest-out"
+
+      - name: Lift the sample guest
+        run: cargo run --release -p tutorial-cli -- guest-out/guest.elf --backend vulkan --target pc
+
+      - name: Run the lifted sample without a GPU (120 frames)
+        run: |
+          mkdir -p crates/tutorial-recomp/tests
+          cp crates/tutorial-recomp/src/tests/guest.rs crates/tutorial-recomp/tests/guest.rs
+          TUTORIAL_GUEST_ELF="$PWD/guest-out/guest.elf" cargo test --release -p tutorial-recomp --features lifted --test guest
+
+      - name: Build runtime for Windows with the lifted sample
+        run: cargo build --release --target x86_64-pc-windows-gnu -p tutorial-runtime --features tutorial-runtime/lifted
 
       - name: Prepare PC release folder
         run: |
           mkdir -p dist/Tutorial-Recomp-Windows
           cp target/x86_64-pc-windows-gnu/release/tutorial-runtime.exe dist/Tutorial-Recomp-Windows/
           [ -f start.bat ] && cp start.bat dist/Tutorial-Recomp-Windows/ || true
+          cp guest-out/guest.elf dist/Tutorial-Recomp-Windows/
           # Strip local paths before publishing the config.
-          jq '.input_path = "eboot.elf" | .extracted_elf = null' recomp_config.json > dist/Tutorial-Recomp-Windows/recomp_config.json
+          jq '.input_path = "guest.elf" | .extracted_elf = null' recomp_config.json > dist/Tutorial-Recomp-Windows/recomp_config.json
           ls -lh dist/Tutorial-Recomp-Windows/
 
       - name: Upload Windows Artifacts
