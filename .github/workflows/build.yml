@@ -37,11 +37,30 @@ jobs:
       - name: Lift the sample guest
         run: cargo run --release -p tutorial-cli -- guest-out/guest.elf --backend vulkan --target pc
 
+      - name: Verify the lifted output has no unsupported instruction sites
+        run: |
+          gen=crates/tutorial-recomp/src/generated
+          if ! grep -q 'pub const LIFTED: bool = true;' "$gen/mod.rs"; then
+            echo "lift did not produce generated code"
+            exit 1
+          fi
+          if [ -z "$(ls "$gen"/blocks_*.rs 2>/dev/null)" ]; then
+            echo "lift produced no block files"
+            exit 1
+          fi
+          if grep -n 'unsupported instruction' "$gen"/blocks_*.rs; then
+            echo "lifted code contains unsupported instruction sites (listed above)"
+            exit 1
+          fi
+
       - name: Run the lifted sample without a GPU (120 frames)
         run: |
+          set -o pipefail
           mkdir -p crates/tutorial-recomp/tests
           cp crates/tutorial-recomp/src/tests/guest.rs crates/tutorial-recomp/tests/guest.rs
-          TUTORIAL_GUEST_ELF="$PWD/guest-out/guest.elf" cargo test --release -p tutorial-recomp --features lifted --test guest
+          TUTORIAL_GUEST_ELF="$PWD/guest-out/guest.elf" cargo test --release -p tutorial-recomp --features lifted --test guest -- --exact sample_guest_presents_frames --nocapture 2>&1 | tee guest-test.log
+          # Fail if the filter matched nothing or the test was skipped.
+          grep -q "test result: ok. 1 passed" guest-test.log || { echo "guest test did not run and pass"; exit 1; }
 
       - name: Build runtime for Windows with the lifted sample
         run: cargo build --release --target x86_64-pc-windows-gnu -p tutorial-runtime --features tutorial-runtime/lifted
