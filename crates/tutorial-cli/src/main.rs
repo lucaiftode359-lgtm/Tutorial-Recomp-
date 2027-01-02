@@ -250,6 +250,6 @@ fn main() -> Result<()> {
             println!("  {mnemonic:<12} {count}");
         }
     }
-    println!("Saved {CONFIG_FILE}. Rebuild the workspace to compile the lifted code.");
+    println!("Saved {CONFIG_FILE}. Run it with: cargo run --release -p tutorial-runtime --features lifted");
     Ok(())
 }
