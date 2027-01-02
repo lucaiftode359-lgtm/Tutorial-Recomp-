@@ -31,6 +31,9 @@ pub const STACK_SIZE: usize = 0x0010_0000;
 pub const MODS_DIR: &str = "mods";
 pub const SHADER_DIR: &str = "packs/shaders";
 
+/// Set once, the first time the guest reports `Halted`, so the log is not repeated every frame.
+static HALT_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 struct AobSite {
     name: String,
     addr: u64,
@@ -114,6 +117,7 @@ impl Runtime {
         shims.register(Box::new(LogShim));
         shims.register(Box::new(PosixModule::new(vfs.clone())));
         shims.register(Box::new(HostModule::new(frames.clone(), input.clone(), audio.clone())));
+        shims.register(Box::new(tutorial_core::shims::UnimplementedLog::default()));
         shims.bind_imports(generated::IMPORTS.iter().map(|import| import.name).collect());
 
         let gpu = GpuContext::new(config.graphics_backend, &source, size, config.video.vsync)?;
@@ -169,7 +173,18 @@ impl Runtime {
 
     /// Runs one frame: guest step, mods, scene, shader chain, overlay. Returns platform output for egui-winit.
     pub fn frame(&mut self, mut input: egui::RawInput) -> Result<egui::PlatformOutput> {
-        tutorial_recomp::step(&mut self.cpu, &mut self.mem, &mut self.shims)?;
+        if self.frame_count == 0 {
+            eprintln!("[runtime] first frame: rip=0x{:016X}", self.cpu.rip);
+        }
+        let outcome = tutorial_recomp::step(&mut self.cpu, &mut self.mem, &mut self.shims)?;
+        if matches!(outcome, tutorial_recomp::StepOutcome::Halted)
+            && !HALT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            eprintln!(
+                "[runtime] guest halted after {} frames; presenting the last frame",
+                self.frame_count
+            );
+        }
         self.mods.tick_all(&mut self.mem)?;
         // The guest presents at most one frame per host frame; the newest one wins.
         let pending = self.frames.lock().ok().and_then(|mut slot| slot.take());
@@ -538,6 +553,7 @@ pub fn choose_backend(current: GraphicsBackend) -> Result<GraphicsBackend> {
 pub fn run_desktop(config_path: &Path) -> Result<()> {
     use winit::event::{ElementState, Event, KeyEvent, WindowEvent};
     use winit::event_loop::ControlFlow;
+    use winit::keyboard::{KeyCode, Ph
     use winit::keyboard::{KeyCode, PhysicalKey};
 
     let mut config = RecompConfig::load(config_path)?;
@@ -571,7 +587,10 @@ pub fn run_desktop(config_path: &Path) -> Result<()> {
         Event::WindowEvent { event, .. } => {
             let response = egui_state.on_window_event(&window, &event);
             match event {
-                WindowEvent::CloseRequested => elwt.exit(),
+                WindowEvent::CloseRequested => {
+                    eprintln!("[runtime] window closed, shutting down");
+                    elwt.exit();
+                }
                 WindowEvent::Resized(s) => {
                     if let Err(e) = rt.resize(s.width, s.height) {
                         eprintln!("[runtime] resize failed: {e:#}");
@@ -652,7 +671,7 @@ mod android {
     }
 
     /// `NativeBridge.nativeInit(surface, width, height, backend, configPath): Long`
-#[no_mangle]
+    #[no_mangle]
     pub extern "system" fn Java_com_tutorial_recomp_NativeBridge_nativeInit(
         mut env: JNIEnv,
         _class: JClass,
