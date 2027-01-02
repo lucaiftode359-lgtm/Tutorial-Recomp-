@@ -10,6 +10,9 @@ pub const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
 pub const EBOOT_ENTRY_ID: u32 = 0x1000;
 const PKG_ENTRY_SIZE: usize = 0x20;
 const PAGE_SIZE: usize = 0x1000;
+// PS4 executable types, accepted by the lifter as well.
+const ET_SCE_EXEC: u16 = 0xFE00;
+const ET_SCE_RELEXEC: u16 = 0xFE08;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PkgEntry {
@@ -91,8 +94,8 @@ pub fn load_elf(elf_bytes: &[u8], mem: &mut VirtualMemory, base: u64) -> Result<
 
     // Position-independent images are placed at `base`; non-PIE images keep their link addresses.
     let bias = match elf.header.e_type {
-        ET_DYN => base,
-        ET_EXEC => 0,
+        ET_DYN | ET_SCE_RELEXEC => base,
+        ET_EXEC | ET_SCE_EXEC => 0,
         other => bail!("ELF type {other} is not an executable or shared object"),
     };
 
