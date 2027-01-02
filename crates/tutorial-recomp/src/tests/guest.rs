@@ -11,11 +11,14 @@ use tutorial_core::shims::ShimRegistry;
 use tutorial_core::{pkg, CpuContext, Perms, VirtualMemory};
 use tutorial_recomp::{generated, step, StepOutcome};
 
+/// Expected number of frames the sample guest presents before it halts.
+const EXPECTED_FRAMES: u32 = 120;
+
 #[test]
 fn sample_guest_presents_frames() {
-    let Ok(path) = std::env::var("TUTORIAL_GUEST_ELF") else {
-        return;
-    };
+    // A missing ELF must fail the test, not skip it, so CI cannot pass without running the guest.
+    let path = std::env::var("TUTORIAL_GUEST_ELF")
+        .expect("TUTORIAL_GUEST_ELF must point at the lifted guest ELF");
     assert!(generated::LIFTED, "run tutorial-cli on the guest first");
 
     let bytes = std::fs::read(path).expect("read guest");
@@ -36,11 +39,16 @@ fn sample_guest_presents_frames() {
     shims.bind_imports(generated::IMPORTS.iter().map(|import| import.name).collect());
 
     let mut presented = 0u32;
+    let mut halted = false;
     for _ in 0..10_000 {
         match step(&mut cpu, &mut mem, &mut shims).expect("guest fault") {
             StepOutcome::Continue => {}
             StepOutcome::Presented => {
-                let frame = frames.lock().expect("lock").take().expect("frame");
+                let frame = frames
+                    .lock()
+                    .expect("lock")
+                    .take()
+                    .expect("guest presented without a frame in the slot");
                 assert_eq!((frame.width, frame.height), (320, 180));
                 // Pixel (1, 1) of the gradient.
                 let at = (320 + 1) * 4;
@@ -48,8 +56,15 @@ fn sample_guest_presents_frames() {
                 assert_eq!(&frame.rgba[at..at + 4], &[red, 1, 128, 255]);
                 presented += 1;
             }
-            StepOutcome::Halted => break,
+            StepOutcome::Halted => {
+                halted = true;
+                break;
+            }
         }
     }
-    assert_eq!(presented, 120);
+    assert!(
+        halted,
+        "guest did not halt within 10,000 steps after {presented} frames"
+    );
+    assert_eq!(presented, EXPECTED_FRAMES, "wrong number of presented frames");
 }
