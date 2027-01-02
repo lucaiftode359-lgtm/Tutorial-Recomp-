@@ -561,4 +561,268 @@ pub fn choose_backend(current: GraphicsBackend) -> Result<GraphicsBackend> {
     loop {
         println!("Graphics API:");
         for (index, (backend, label)) in options.iter().enumerate() {
+            let marker = if *backend == current { " (current)" } else { "" };
+            println!("  {}. {label}{marker}", index + 1);
+        }
+        print!("Choose 1-{} [Enter keeps the current one]: ", options.len());
+        io::stdout().flush()?;
+
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line)? == 0 {
+            return Ok(current);
+        }
+        let choice = line.trim();
+        if choice.is_empty() {
+            return Ok(current);
+        }
+        match choice.parse::<usize>() {
+            Ok(n) if (1..=options.len()).contains(&n) => return Ok(options[n - 1].0),
+            _ => println!("Not a valid choice, try again."),
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run_desktop(config_path: &Path) -> Result<()> {
+    use winit::event::{ElementState, Event, KeyEvent, WindowEvent};
+    use winit::event_loop::ControlFlow;
+    use winit::keyboard::{KeyCode, PhysicalKey};
+
+    let mut config = RecompConfig::load(config_path)?;
+    config.graphics_backend = choose_backend(config.graphics_backend)?;
+    let event_loop = winit::event_loop::EventLoop::new()?;
+    let window = Arc::new(
+        winit::window::WindowBuilder::new()
+            .with_title("Tutorial-Recomp")
+            .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0))
+            .build(&event_loop)?,
+    );
+    let size = window.inner_size();
+    let source = SurfaceSource::Window(window.clone());
+    let mut rt = Runtime::new(
+        config,
+        config_path.to_path_buf(),
+        source,
+        (size.width, size.height),
+    )?;
+
+    let mut egui_state = egui_winit::State::new(
+        rt.egui_ctx.clone(),
+        egui::ViewportId::ROOT,
+        &event_loop,
+        Some(window.scale_factor() as f32),
+        None,
+    );
+
+    let mut next_frame = Instant::now();
+    let failure = std::rc::Rc::new(std::cell::Cell::new(None::<anyhow::Error>));
+    let failure_in_loop = failure.clone();
+    event_loop.run(move |event, elwt| match event {
+        Event::WindowEvent { event, .. } => {
+            let response = egui_state.on_window_event(&window, &event);
+            match event {
+                WindowEvent::CloseRequested => {
+                    log::info!("window close requested");
+                    elwt.exit();
+                }
+                WindowEvent::Resized(s) => {
+                    if let Err(e) = rt.resize(s.width, s.height) {
+                        log::error!("resize failed: {e:#}");
+                    }
+                }
+                WindowEvent::KeyboardInput {
+                    event:
+                        KeyEvent {
+                            physical_key: PhysicalKey::Code(KeyCode::F1 | KeyCode::Escape),
+                            state: ElementState::Pressed,
+                            repeat: false,
+                            ..
+                        },
+                    ..
+                } => rt.overlay.visible = !rt.overlay.visible,
+                WindowEvent::RedrawRequested => {
+                    let input = egui_state.take_egui_input(&window);
+                    match rt.frame(input) {
+                        Ok(platform_output) => {
+                            egui_state.handle_platform_output(&window, platform_output)
+                        }
+                        Err(e) => {
+                            log::error!("frame failed, closing: {e:#}");
+                            failure_in_loop.set(Some(e));
+                            elwt.exit();
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if response.repaint {
+                window.request_redraw();
+            }
+        }
+        Event::AboutToWait => {
+            let fps = rt.config.video.max_framerate;
+            if fps == 0 {
+                elwt.set_control_flow(ControlFlow::Poll);
+                window.request_redraw();
+            } else {
+                let interval = Duration::from_secs_f64(1.0 / fps as f64);
+                let now = Instant::now();
+                if now >= next_frame {
+                    next_frame = now + interval;
+                    window.request_redraw();
+                }
+                elwt.set_control_flow(ControlFlow::WaitUntil(next_frame));
+            }
+        }
+        Event::LoopExiting => log::info!(
+            "exiting after {} frames, guest state {:?}",
+            rt.frame_count,
+            rt.guest
+        ),
+        _ => {}
+    })?;
+    match failure.take() {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use super::*;
+    use jni::objects::{JClass, JObject, JString};
+    use jni::sys::{jboolean, jint, jlong};
+    use jni::JNIEnv;
+
+    struct AndroidState {
+        rt: Runtime,
+        window: *mut ndk_sys::ANativeWindow,
+    }
+
+    fn backend_from_int(v: jint) -> GraphicsBackend {
+        match v {
+            0 => GraphicsBackend::Dx12,
+            1 => GraphicsBackend::Vulkan,
+            2 => GraphicsBackend::Auto,
+            3 => GraphicsBackend::Dx11,
+            _ => GraphicsBackend::OpenGl,
+        }
+    }
+
+    unsafe fn state_mut(handle: jlong) -> Option<&'static mut AndroidState> {
+        (handle as usize as *mut AndroidState).as_mut()
+    }
+
+    /// `NativeBridge.nativeInit(surface, width, height, backend, configPath): Long`
+    #[no_mangle]
+    pub extern "system" fn Java_com_tutorial_recomp_NativeBridge_nativeInit(
+        mut env: JNIEnv,
+        _class: JClass,
+        surface: JObject,
+        width: jint,
+        height: jint,
+        backend: jint,
+        config_path: JString,
+    ) -> jlong {
+        tutorial_core::logging::init();
+        let path: String = match env.get_string(&config_path) {
+            Ok(s) => s.into(),
+            Err(e) => {
+                log::error!("android: bad config path: {e}");
+                return 0;
+            }
+        };
+        let window = unsafe {
+            ndk_sys::ANativeWindow_fromSurface(env.get_raw() as _, surface.as_raw() as _)
+        };
+        if window.is_null() {
+            log::error!("android: ANativeWindow_fromSurface returned null");
+            return 0;
+        }
+
+        let result = (|| -> Result<Runtime> {
+            let mut config = RecompConfig::load(Path::new(&path))?;
+            config.graphics_backend = backend_from_int(backend);
+            Runtime::new(
+                config,
+                PathBuf::from(&path),
+                SurfaceSource::AndroidNativeWindow(window as usize),
+                (width.max(1) as u32, height.max(1) as u32),
+            )
+        })();
+
+        match result {
+            Ok(rt) => Box::into_raw(Box::new(AndroidState { rt, window })) as usize as jlong,
+            Err(e) => {
+                log::error!("android: init failed: {e:#}");
+                unsafe { ndk_sys::ANativeWindow_release(window) };
+                0
+            }
+        }
+    }
+
+    /// `NativeBridge.nativeResize(handle, width, height)`
+    #[no_mangle]
+    pub extern "system" fn Java_com_tutorial_recomp_NativeBridge_nativeResize(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        width: jint,
+        height: jint,
+    ) {
+        if let Some(state) = unsafe { state_mut(handle) } {
+            if let Err(e) = state.rt.resize(width.max(1) as u32, height.max(1) as u32) {
+                log::error!("android: resize failed: {e:#}");
+            }
+        }
+    }
+
+    /// `NativeBridge.nativeFrame(handle): Boolean`
+    #[no_mangle]
+    pub extern "system" fn Java_com_tutorial_recomp_NativeBridge_nativeFrame(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+    ) -> jboolean {
+        match unsafe { state_mut(handle) } {
+            Some(state) => match state.rt.frame(egui::RawInput::default()) {
+                Ok(_) => 1,
+                Err(e) => {
+                    log::error!("android: frame failed: {e:#}");
+                    0
+                }
+            },
+            None => 0,
+        }
+    }
+
+    /// `NativeBridge.nativeSetOverlay(handle, visible)`
+    #[no_mangle]
+    pub extern "system" fn Java_com_tutorial_recomp_NativeBridge_nativeSetOverlay(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        visible: jboolean,
+    ) {
+        if let Some(state) = unsafe { state_mut(handle) } {
+            state.rt.overlay.visible = visible != 0;
+        }
+    }
+
+    /// `NativeBridge.nativeDestroy(handle)`
+    #[no_mangle]
+    pub extern "system" fn Java_com_tutorial_recomp_NativeBridge_nativeDestroy(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+    ) {
+        if handle == 0 {
+            return;
+        }
+        let state = unsafe { Box::from_raw(handle as usize as *mut AndroidState) };
+        let window = state.window;
+        drop(state);
+        unsafe { ndk_sys::ANativeWindow_release(window) };
+    }
+}
            
