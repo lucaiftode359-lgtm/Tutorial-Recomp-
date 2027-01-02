@@ -1,6 +1,7 @@
 pub mod config;
 pub mod cpu;
 pub mod host;
+pub mod logging;
 pub mod memory;
 pub mod mods;
 pub mod pkg;
