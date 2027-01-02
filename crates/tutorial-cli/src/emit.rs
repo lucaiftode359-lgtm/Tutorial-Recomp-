@@ -511,4 +511,271 @@ impl Ctx {
 
         // Two-operand forms whose helper in `simd` has the same name as the instruction.
         const BINARY: &[&str] = &[
-            "addss", "addsd", "addps", "addpd", "subss
+            "addss", "addsd", "addps", "addpd", "subss", "subsd", "subps", "subpd", "mulss",
+            "mulsd", "mulps", "mulpd", "divss", "divsd", "divps", "divpd", "minss", "minsd",
+            "minps", "minpd", "maxss", "maxsd", "maxps", "maxpd", "sqrtss", "sqrtsd", "sqrtps",
+            "sqrtpd", "punpcklbw", "punpcklwd", "punpckldq", "punpcklqdq", "punpckhbw",
+            "punpckhwd", "punpckhdq", "punpckhqdq", "unpcklps", "unpckhps", "unpcklpd",
+            "unpckhpd", "movlhps", "movhlps", "paddb", "paddw", "paddd", "paddq", "psubb",
+            "psubw", "psubd", "psubq", "pmullw", "pmuludq", "pminub", "pmaxub", "pand", "pandn",
+            "por", "pxor", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
+            "cvtss2sd", "cvtsd2ss", "cvtdq2ps", "cvtdq2pd", "cvttps2dq", "cvtps2dq",
+            "cvtps2pd", "cvtpd2ps",
+        ];
+
+        let helper = match m {
+            "andps" | "andpd" => "pand",
+            "andnps" | "andnpd" => "pandn",
+            "orps" | "orpd" => "por",
+            "xorps" | "xorpd" => "pxor",
+            other => other,
+        };
+        if BINARY.contains(&helper) {
+            let d = xmm(dst)?;
+            let s = self.read128(src?)?;
+            return Some(format!("cpu.xmm[{d}] = simd::{helper}(cpu.xmm[{d}], {s});"));
+        }
+
+        let store = |value_reg: u8| -> Code {
+            let Operand::Mem(mem) = dst else { return None };
+            Some(format!(
+                "ops::store128(mem, {}, cpu.xmm[{value_reg}], {})?;",
+                self.address(mem),
+                mem.size
+            ))
+        };
+        let float = |name: &str, var: &str| {
+            if name.contains("ss") {
+                format!("f32::from_bits({var} as u32) as f64")
+            } else {
+                format!("f64::from_bits({var} as u64)")
+            }
+        };
+
+        match m {
+            "movaps" | "movapd" | "movups" | "movupd" | "movdqa" | "movdqu" => match xmm(dst) {
+                Some(d) => Some(format!("cpu.xmm[{d}] = {};", self.read128(src?)?)),
+                None => store(xmm(src?)?),
+            },
+            "movss" | "movsd" => {
+                let low: &str = if m == "movss" {
+                    "0xFFFF_FFFFu128"
+                } else {
+                    "0xFFFF_FFFF_FFFF_FFFFu128"
+                };
+                match (xmm(dst), src?) {
+                    (Some(d), Operand::Reg(r)) if r.is_xmm() => Some(format!(
+                        "cpu.xmm[{d}] = (cpu.xmm[{d}] & !{low}) | (cpu.xmm[{}] & {low});",
+                        r.index
+                    )),
+                    (Some(d), s) => Some(format!("cpu.xmm[{d}] = {} & {low};", self.read128(s)?)),
+                    (None, s) => store(xmm(s)?),
+                }
+            }
+            "movq" => match xmm(dst) {
+                Some(d) => {
+                    let s = src?;
+                    let v = match xmm(s) {
+                        Some(_) => self.read128(s)?,
+                        None => format!("({} as u128)", self.read(s, 8)?),
+                    };
+                    Some(format!("cpu.xmm[{d}] = {v} & 0xFFFF_FFFF_FFFF_FFFFu128;"))
+                }
+                None => {
+                    let si = xmm(src?)?;
+                    Some(format!(
+                        "let v = cpu.xmm[{si}] as u64;\n{}",
+                        self.write(dst, "v")?
+                    ))
+                }
+            },
+            "movd" => match xmm(dst) {
+                Some(d) => Some(format!(
+                    "cpu.xmm[{d}] = ({} as u32) as u128;",
+                    self.read(src?, 4)?
+                )),
+                None => {
+                    let si = xmm(src?)?;
+                    Some(format!(
+                        "let v = cpu.xmm[{si}] as u32 as u64;\n{}",
+                        self.write(dst, "v")?
+                    ))
+                }
+            },
+            "pshufd" | "pshuflw" | "pshufhw" | "shufps" | "shufpd" => {
+                let d = xmm(dst)?;
+                let s = self.read128(src?)?;
+                Some(format!(
+                    "cpu.xmm[{d}] = simd::{m}(cpu.xmm[{d}], {s}, {} as u8);",
+                    third?
+                ))
+            }
+            "psllw" | "pslld" | "psllq" | "psrlw" | "psrld" | "psrlq" | "psraw" | "psrad"
+            | "pslldq" | "psrldq" => {
+                let d = xmm(dst)?;
+                let count = self.read128(src?)?;
+                Some(format!("cpu.xmm[{d}] = simd::{m}(cpu.xmm[{d}], {count});"))
+            }
+            "comiss" | "comisd" | "ucomiss" | "ucomisd" => {
+                let d = xmm(dst)?;
+                let s = self.read128(src?)?;
+                Some(format!(
+                    "let x = cpu.xmm[{d}];\nlet y = {s};\nlet a = {};\nlet b = {};\n\
+                     simd::compare(cpu, a, b);",
+                    float(m, "x"),
+                    float(m, "y")
+                ))
+            }
+            "cvttss2si" | "cvttsd2si" | "cvtss2si" | "cvtsd2si" => {
+                let size = size_of(dst).unwrap_or(8);
+                let s = self.read128(src?)?;
+                Some(format!(
+                    "let x = {s};\nlet v = simd::to_int({}, {size}, {});\n{}",
+                    float(m, "x"),
+                    m.starts_with("cvtt"),
+                    self.write(dst, "v")?
+                ))
+            }
+            "cvtsi2ss" | "cvtsi2sd" => {
+                let d = xmm(dst)?;
+                let size = size_of(src?).unwrap_or(8);
+                let s = self.read(src?, size)?;
+                Some(format!(
+                    "let s = {s};\ncpu.xmm[{d}] = simd::{m}(cpu.xmm[{d}], s, {size});"
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    fn emit_insn(&self, i: &Insn, unsupported: &mut BTreeMap<String, usize>) -> String {
+        let code = self
+            .control(i)
+            .flatten()
+            .or_else(|| self.string_op(i).flatten())
+            .or_else(|| self.integer(i).flatten())
+            .or_else(|| self.sse(i));
+        match code {
+            Some(c) => c,
+            None => {
+                *unsupported.entry(i.mnemonic.clone()).or_default() += 1;
+                format!(
+                    "anyhow::bail!(\"unsupported instruction {} at 0x{:X}\");",
+                    i.mnemonic, i.ip
+                )
+            }
+        }
+    }
+}
+
+pub fn generate(program: &Program, meta: &ImageMeta) -> Output {
+    let ctx = Ctx { bias: meta.load_bias };
+    let mut stats = Stats::default();
+    let mut files = Vec::new();
+
+    // (start, end, body), in address order.
+    let mut blocks: Vec<(u64, u64, String)> = Vec::new();
+    for insns in program.blocks() {
+        let (Some(first), Some(last)) = (insns.first(), insns.last()) else {
+            continue;
+        };
+        let (start, end) = (first.ip, last.next_ip());
+        let mut body = String::new();
+        for insn in &insns {
+            stats.instructions += 1;
+            let line = ctx.emit_insn(insn, &mut stats.unsupported);
+            let _ = writeln!(body, "{line}");
+        }
+        // Reached only when the last instruction did not transfer control itself.
+        let _ = writeln!(body, "cpu.rip = {};\nOk(Some(Exit::Next))", ctx.abs(end));
+        // Control transfers are written as `return Ok(Exit::..)`; block functions return an Option.
+        for exit in ["Next", "Halt", "Syscall"] {
+            body = body.replace(
+                &format!("return Ok(Exit::{exit});"),
+                &format!("return Ok(Some(Exit::{exit}));"),
+            );
+        }
+        blocks.push((start, end, body));
+        stats.blocks += 1;
+    }
+
+    for (chunk_idx, chunk) in blocks.chunks(BLOCKS_PER_FILE).enumerate() {
+        let mut src = String::from(
+            "#![allow(unused, unreachable_code, clippy::all)]\n\
+             use anyhow::Result;\n\
+             use tutorial_core::{CpuContext, VirtualMemory};\n\
+             use crate::{ops, simd, Exit};\n\n",
+        );
+        for (i, (start, end, body)) in chunk.iter().enumerate() {
+            let idx = chunk_idx * BLOCKS_PER_FILE + i;
+            let _ = writeln!(
+                src,
+                "/// 0x{start:X}..0x{end:X}\n\
+                 pub fn block_{idx}(_vaddr: u64, cpu: &mut CpuContext, mem: &mut VirtualMemory) -> Result<Option<Exit>> {{\n\
+                 {body}}}\n"
+            );
+        }
+        files.push((format!("blocks_{chunk_idx:03}.rs"), src));
+    }
+
+    let mut mod_rs = String::from(
+        "use anyhow::Result;\n\
+         use tutorial_core::{CpuContext, VirtualMemory};\n\
+         use crate::{Exit, Import};\n\n\
+         pub type BlockFn = fn(u64, &mut CpuContext, &mut VirtualMemory) -> Result<Option<Exit>>;\n\n\
+         pub struct BlockRange {\n\
+             pub start: u64,\n\
+             pub end: u64,\n\
+             pub func: BlockFn,\n\
+         }\n\n",
+    );
+    for chunk_idx in 0..files.len() {
+        let _ = writeln!(mod_rs, "pub mod blocks_{chunk_idx:03};");
+    }
+    let _ = writeln!(mod_rs, "\npub const LIFTED: bool = true;");
+    let _ = writeln!(mod_rs, "pub const LOAD_BIAS: u64 = 0x{:X};", meta.load_bias);
+    let _ = writeln!(mod_rs, "pub const ENTRY: u64 = 0x{:X};", meta.entry);
+    let _ = writeln!(mod_rs, "pub const TLS_ALIGN: u64 = {};", meta.tls_align);
+    let _ = writeln!(mod_rs, "pub const TLS_MEM_SIZE: u64 = {};", meta.tls_mem_size);
+
+    let _ = writeln!(mod_rs, "\npub static IMPORTS: &[Import] = &[");
+    for (slot, name, is_object) in &meta.imports {
+        let _ = writeln!(
+            mod_rs,
+            "    Import {{ slot: 0x{slot:X}, name: {name:?}, is_object: {is_object} }},"
+        );
+    }
+    let _ = writeln!(mod_rs, "];");
+
+    let _ = writeln!(mod_rs, "\npub static RELATIVE_RELOCS: &[(u64, u64)] = &[");
+    for (offset, addend) in &meta.relative_relocs {
+        let _ = writeln!(mod_rs, "    (0x{offset:X}, 0x{addend:X}),");
+    }
+    let _ = writeln!(mod_rs, "];");
+
+    let _ = writeln!(mod_rs, "\npub static TLS_IMAGE: &[u8] = &{:?};", meta.tls_image);
+
+    let _ = writeln!(mod_rs, "\npub static BLOCKS: &[BlockRange] = &[");
+    for (idx, (start, end, _)) in blocks.iter().enumerate() {
+        let chunk_idx = idx / BLOCKS_PER_FILE;
+        let _ = writeln!(
+            mod_rs,
+            "    BlockRange {{ start: 0x{start:X}, end: 0x{end:X}, func: blocks_{chunk_idx:03}::block_{idx} }},"
+        );
+    }
+    let _ = writeln!(mod_rs, "];");
+
+    let _ = writeln!(
+        mod_rs,
+        "\npub fn dispatch(vaddr: u64, cpu: &mut CpuContext, mem: &mut VirtualMemory) -> Result<Option<Exit>> {{\n\
+             match BLOCKS.binary_search_by_key(&vaddr, |r| r.start) {{\n\
+                 Ok(i) => (BLOCKS[i].func)(vaddr, cpu, mem),\n\
+                 Err(_) => Ok(None),\n\
+             }}\n\
+         }}"
+    );
+
+    files.push(("mod.rs".to_string(), mod_rs));
+
+    Output { files, stats }
+}
