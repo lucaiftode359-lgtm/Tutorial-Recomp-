@@ -1,4 +1,11 @@
 @echo off
+cd /d "%~dp0"
+if not exist "tutorial-runtime.exe" goto source
+tutorial-runtime.exe %*
+pause
+exit /b
+
+:source
 set PATH=%USERPROFILE%\.cargo\bin;C:\users\xuser\.cargo\bin;%PATH%
 set CARGO_HTTP_CHECK_REVOKE=false
 set NO_COLOR=1
