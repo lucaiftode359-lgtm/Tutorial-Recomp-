@@ -6,6 +6,11 @@ license.workspace = true
 repository.workspace = true
 description.workspace = true
 
+[features]
+default = []
+# Compile the output of tutorial-cli from src/generated/.
+lifted = []
+
 [dependencies]
 anyhow.workspace = true
 tutorial-core = { path = "../tutorial-core" }
